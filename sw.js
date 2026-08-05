@@ -1,45 +1,28 @@
-// My Tracker 2026 — Service Worker
-// Enables offline use and fast loading
+// My Tracker 2026 — Service Worker v8
+// Strategy: Network First — toujours la version la plus récente
 
-const CACHE_NAME = 'mytracker-v1';
-const ASSETS = [
-  './',
-  './index.html',
-  './manifest.json',
-  './icon-192.png',
-  './icon-512.png',
-  'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap',
-  'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js'
-];
+const CACHE_NAME = 'mytracker-v8';
 
-// Install: cache all assets
+// Install — skip waiting immediately
 self.addEventListener('install', e => {
-  e.waitUntil(
-    caches.open(CACHE_NAME).then(cache => {
-      console.log('[SW] Caching assets');
-      return cache.addAll(ASSETS).catch(err => {
-        console.warn('[SW] Some assets failed to cache:', err);
-      });
-    })
-  );
   self.skipWaiting();
 });
 
-// Activate: clean old caches
+// Activate — delete ALL old caches, claim clients immediately
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(
-        keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
-      )
-    )
+      Promise.all(keys.map(k => {
+        console.log('[SW] Deleting old cache:', k);
+        return caches.delete(k);
+      }))
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
-// Fetch: serve from cache, fall back to network
+// Fetch — Network First strategy
 self.addEventListener('fetch', e => {
-  // Skip Google API calls — always go to network
+  if (e.request.method !== 'GET') return;
   if (e.request.url.includes('googleapis.com') ||
       e.request.url.includes('accounts.google.com') ||
       e.request.url.includes('googleusercontent.com')) {
@@ -47,28 +30,21 @@ self.addEventListener('fetch', e => {
   }
 
   e.respondWith(
-    caches.match(e.request).then(cached => {
-      if (cached) return cached;
-      return fetch(e.request).then(response => {
-        // Cache new resources dynamically
-        if (response && response.status === 200 && response.type === 'basic') {
+    fetch(e.request)
+      .then(response => {
+        if (response && response.status === 200) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone));
         }
         return response;
-      }).catch(() => {
-        // Offline fallback for navigation requests
-        if (e.request.mode === 'navigate') {
-          return caches.match('./index.html');
-        }
-      });
-    })
+      })
+      .catch(() => {
+        return caches.match(e.request).then(cached => {
+          if (cached) return cached;
+          if (e.request.mode === 'navigate') {
+            return caches.match('./index.html');
+          }
+        });
+      })
   );
-});
-
-// Background sync — try to sync when connection returns
-self.addEventListener('sync', e => {
-  if (e.tag === 'sync-habits') {
-    console.log('[SW] Background sync triggered');
-  }
 });
